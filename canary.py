@@ -5,13 +5,14 @@ baseline-vs-candidate metrics, automatic rollback on regression,
 and never 100% candidate without explicit human approval.
 Rollback restores the exact prior state hash. No shell, no network.
 """
+
 import hashlib
 
 from gate import PromotionGate
 from metrics import ABComparison, VariantMetrics
 from rollback import RollbackManager, state_hash
 
-CONFIG = {"title": "canary-deployment-L26", "baseline_version": "v1",
+CONFIG = {"title": "canary-deployment-l26", "baseline_version": "v1",
           "candidate_version": "v2"}
 
 
