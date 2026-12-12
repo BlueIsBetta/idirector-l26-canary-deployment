@@ -1,6 +1,3 @@
-Here is the complete, unmodified contents of `test_canary.py`:
-
-```python
 """Tests for canary deployment by Billy Fouts."""
 from canary import CanaryDeployment
 from rollback import state_hash
