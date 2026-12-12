@@ -1,72 +1,79 @@
-"""A/B metrics for canary deployment by Billy Fouts (L26).
+"""A/B metrics for canary deployment by Billy Fouts.
 
-Stable cohort is the baseline; candidate is judged against the
-baseline AND absolute thresholds: error rate, p95 latency, and
-business metric. Any breach fails the gate.
+Baseline vs candidate comparison with frozen regression thresholds:
+error-rate increase and p95 latency increase. Measured numbers only.
 """
+import math
 
 
-class MetricsWindow:
-    def __init__(self):
+class VariantMetrics:
+    def __init__(self, name):
+        self.name = name
         self.requests = 0
         self.errors = 0
-        self.latencies = []
-        self.business_total = 0.0
+        self.latencies_ms = []
 
-    def record(self, ok, latency_ms, business=1.0):
+    def record(self, ok, latency_ms):
         self.requests += 1
         if not ok:
             self.errors += 1
-        self.latencies.append(float(latency_ms))
-        self.business_total += float(business)
+        self.latencies_ms.append(float(latency_ms))
 
+    @property
     def error_rate(self):
-        if not self.requests:
+        return self.errors / self.requests if self.requests else 0.0
+
+    @property
+    def p95_ms(self):
+        if not self.latencies_ms:
             return 0.0
-        return self.errors / self.requests
-
-    def p95_latency(self):
-        if not self.latencies:
-            return 0.0
-        ordered = sorted(self.latencies)
-        index = min(len(ordered) - 1,
-                    int(0.95 * len(ordered)))
-        return ordered[index]
-
-    def business_metric(self):
-        if not self.requests:
-            return 0.0
-        return self.business_total / self.requests
-
-    def summary(self):
-        return {"requests": self.requests,
-                "error_rate": self.error_rate(),
-                "p95_latency": self.p95_latency(),
-                "business_metric": self.business_metric()}
+        ordered = sorted(self.latencies_ms)
+        idx = max(0, math.ceil(0.95 * len(ordered)) - 1)
+        return ordered[idx]
 
 
-class GateThresholds:
-    def __init__(self, max_error_rate=0.05,
-                 max_p95_latency=500.0,
-                 min_business_ratio=0.95):
-        self.max_error_rate = max_error_rate
-        self.max_p95_latency = max_p95_latency
-        self.min_business_ratio = min_business_ratio
+class ABComparison:
+    """Frozen thresholds, decided before the canary runs."""
 
+    CONFIG = {
+        "title": "canary-ab-metrics",
+        "labels": ["canary", "ab", "metrics", "auto-rollback", "approval-gate"],
+        "max_error_rate_increase": 0.02,
+        "max_p95_increase_ratio": 1.25,
+        "min_samples": 20,
+    }
 
-def compare_ab(stable, candidate, thresholds):
-    """A/B baseline comparison + absolute metric gate."""
-    s = stable.summary()
-    c = candidate.summary()
-    breaches = []
-    if c["error_rate"] > thresholds.max_error_rate:
-        breaches.append("error_rate")
-    if c["p95_latency"] > thresholds.max_p95_latency:
-        breaches.append("p95_latency")
-    if s["business_metric"] > 0:
-        ratio = c["business_metric"] / s["business_metric"]
-        if ratio < thresholds.min_business_ratio:
-            breaches.append("business_metric")
-    return {"stable": s, "candidate": c,
-            "breaches": breaches,
-            "breached": bool(breaches)}
+    MAX_ERROR_RATE_INCREASE = CONFIG["max_error_rate_increase"]
+    MAX_P95_INCREASE_RATIO = CONFIG["max_p95_increase_ratio"]
+    MIN_SAMPLES = CONFIG["min_samples"]
+
+    def __init__(self, baseline, candidate):
+        self.baseline = baseline
+        self.candidate = candidate
+
+    def regression(self):
+        """Return (is_regression, reasons). Insufficient samples is
+        not a pass and not a regression: the canary holds."""
+        b, c = self.baseline, self.candidate
+        if b.requests < self.MIN_SAMPLES or c.requests < self.MIN_SAMPLES:
+            return False, ["insufficient samples: baseline=%d candidate=%d"
+                           % (b.requests, c.requests)]
+        reasons = []
+        if c.error_rate - b.error_rate > self.MAX_ERROR_RATE_INCREASE:
+            reasons.append("error rate regression: baseline=%.4f candidate=%.4f"
+                           % (b.error_rate, c.error_rate))
+        if b.p95_ms > 0 and c.p95_ms > b.p95_ms * self.MAX_P95_INCREASE_RATIO:
+            reasons.append("p95 latency regression: baseline=%.1fms candidate=%.1fms"
+                           % (b.p95_ms, c.p95_ms))
+        return bool(reasons), reasons
+
+    def report(self):
+        is_reg, reasons = self.regression()
+        return {
+            "baseline_error_rate": self.baseline.error_rate,
+            "candidate_error_rate": self.candidate.error_rate,
+            "baseline_p95_ms": self.baseline.p95_ms,
+            "candidate_p95_ms": self.candidate.p95_ms,
+            "regression": is_reg,
+            "reasons": reasons,
+        }
