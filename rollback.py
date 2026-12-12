@@ -1,30 +1,37 @@
-"""Exact rollback manager for canary deployment by Billy Fouts.
+"""Exact rollback for canary deployment.
 
-Rollback always restores the exact stable version captured at
-start; every rollback is recorded with its reason. There is no
-partial rollback state.
+A snapshot is the canonical JSON of deployment state plus its
+SHA-256. Rollback restores that exact state and verifies the hash;
+a tampered snapshot is denied, never applied.
 """
+import copy
+import hashlib
+import json
+
+
+def state_hash(state):
+    canonical = json.dumps(state, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class RollbackManager:
-    def __init__(self, stable_version):
-        self.stable_version = stable_version
-        self.current_version = stable_version
-        self.history = []
+    def __init__(self):
+        self._snapshot = None
+        self._snapshot_hash = None
 
-    def deploy_candidate(self, candidate_version):
-        self.current_version = candidate_version
-        self.history.append(("deploy", candidate_version, ""))
-        return self.current_version
+    def snapshot(self, state):
+        self._snapshot = copy.deepcopy(state)
+        self._snapshot_hash = state_hash(self._snapshot)
+        return self._snapshot_hash
 
-    def rollback(self, reason=""):
-        """Restore exact stable version; returns it."""
-        self.current_version = self.stable_version
-        self.history.append(("rollback", self.stable_version,
-                             reason))
-        return self.current_version
+    @property
+    def snapshot_hash(self):
+        return self._snapshot_hash
 
-    def exact_rollback(self, expected_stable):
-        """True when current state is exactly the stable version."""
-        return (self.current_version == expected_stable
-                and self.stable_version == expected_stable)
+    def rollback(self):
+        """Return the exact prior state, hash-verified."""
+        if self._snapshot is None:
+            raise RuntimeError("no snapshot to roll back to")
+        if state_hash(self._snapshot) != self._snapshot_hash:
+            raise RuntimeError("snapshot tampered: hash mismatch, rollback denied")
+        return copy.deepcopy(self._snapshot)
