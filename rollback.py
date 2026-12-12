@@ -1,4 +1,4 @@
-"""Exact rollback for canary deployment.
+"""Exact rollback for canary deployment by Billy Fouts.
 
 A snapshot is the canonical JSON of deployment state plus its
 SHA-256. Rollback restores that exact state and verifies the hash;
@@ -7,6 +7,16 @@ a tampered snapshot is denied, never applied.
 import copy
 import hashlib
 import json
+
+
+CONFIG = {
+    "title": "CanaryRollback",
+    "labels": ["canary", "rollback", "approved"],
+    "bounded_metrics": {"ab_test": True, "max_retries": 3},
+    "auto_rollback": True,
+    "approval_gate": "canary_fix",
+    "test_mode": False,
+}
 
 
 def state_hash(state):
@@ -18,6 +28,7 @@ class RollbackManager:
     def __init__(self):
         self._snapshot = None
         self._snapshot_hash = None
+        self._config = CONFIG
 
     def snapshot(self, state):
         self._snapshot = copy.deepcopy(state)
